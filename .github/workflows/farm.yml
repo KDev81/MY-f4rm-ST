@@ -30,6 +30,7 @@ jobs:
         run: |
           sleep 40
           ID=$(docker exec myst myst cli --agreed-terms-and-conditions identities list | grep -o '0x[a-f0-9]\{40\}' | head -1)
+          if [ -z "$ID" ]; then echo "NO IDENTITY LOADED"; docker exec myst myst cli --agreed-terms-and-conditions identities list; exit 1; fi
           echo "NODE=${{ matrix.node }}"
           echo "IDENTITY=$ID"
           docker exec myst myst cli --agreed-terms-and-conditions identities unlock "$ID" --passphrase=""

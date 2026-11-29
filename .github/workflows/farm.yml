@@ -1,0 +1,50 @@
+name: farm
+on:
+  schedule: [{cron: "5 */6 * * *"}]
+  workflow_dispatch:
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: {node: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]}
+    steps:
+      - name: rehydrate identity
+        env: {K: "${{ secrets[format('MYST_KEY_{0}', matrix.node)] }}"}
+        run: |
+          mkdir -p /tmp/m
+          echo "$K" | base64 -d | sudo tar xz -C /tmp/m --no-same-owner
+          sudo chmod -R a+rX /tmp/m
+
+      - name: run node
+        run: |
+          docker run -d --privileged --name myst \
+            -v /tmp/m:/var/lib/mysterium-node \
+            -p 4449:4449 \
+            -e AGREED_TERMS_AND_CONDITIONS=true \
+            mysteriumnetwork/myst:latest daemon
+
+      - name: unlock and serve
+        run: |
+          sleep 40
+          ID=$(docker exec myst myst cli --agreed-terms-and-conditions identities list | grep -o '0x[a-f0-9]\{40\}' | head -1)
+          echo "NODE=${{ matrix.node }}"
+          echo "IDENTITY=$ID"
+          docker exec myst myst cli --agreed-terms-and-conditions identities unlock "$ID" --passphrase=""
+          docker exec myst myst cli --agreed-terms-and-conditions service start "$ID" data_transfer || true
+          docker exec myst myst cli --agreed-terms-and-conditions service start "$ID" scraping || true
+          docker exec myst myst cli --agreed-terms-and-conditions service list
+
+      - name: expose ui
+        run: |
+          curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cf
+          chmod +x /tmp/cf
+          /tmp/cf tunnel --url http://localhost:4449 --no-autoupdate > /tmp/cf.log 2>&1 &
+          sleep 30
+          echo "================ NODE ${{ matrix.node }} ================"
+          grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/cf.log | head -1
+
+      - name: hold
+        run: sleep 20000

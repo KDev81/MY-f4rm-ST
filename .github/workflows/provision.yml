@@ -29,9 +29,11 @@ jobs:
             fi
             if [ -z "$ID" ]; then echo "!! NODE$i FAILED"; continue; fi
             docker exec m$i myst cli --agreed-terms-and-conditions identities unlock "$ID" --passphrase=""
+            docker exec m$i myst cli --agreed-terms-and-conditions identities list
             echo "ADDR$i=$ID"
-            KS=$(sudo find /tmp/m$i -maxdepth 1 -name 'keystore*' | head -1)
-            B64=$(sudo tar cz -C /tmp/m$i "$(basename "$KS")" | base64 -w0)
+            FILES=$(cd /tmp/m$i && ls -d keystore keystore.json identities.json config.toml 2>/dev/null | tr '\n' ' ')
+            echo "FILES$i=$FILES"
+            B64=$(sudo tar cz -C /tmp/m$i $FILES | base64 -w0)
             echo "KEY$i=$B64"
             echo "LEN$i=${#B64}"
           done

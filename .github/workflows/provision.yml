@@ -12,7 +12,6 @@ jobs:
       - name: create identities
         run: |
           set -e
-          echo '{}' > keys.json
           for i in $(seq 1 ${{ inputs.count }}); do
             mkdir -p /tmp/m$i
             chmod 777 /tmp/m$i
@@ -30,9 +29,9 @@ jobs:
             fi
             if [ -z "$ID" ]; then echo "!! NODE$i FAILED"; continue; fi
             docker exec m$i myst cli --agreed-terms-and-conditions identities unlock "$ID" --passphrase=""
-            echo "NODE$i=$ID"
-            jq --arg k "$i" --arg v "$(sudo tar cz -C /tmp/m$i . | base64 -w0)" \
-              '. + {($k):$v}' keys.json > t && mv t keys.json
+            echo "ADDR$i=$ID"
+            KS=$(sudo find /tmp/m$i -maxdepth 1 -name 'keystore*' | head -1)
+            B64=$(sudo tar cz -C /tmp/m$i "$(basename "$KS")" | base64 -w0)
+            echo "KEY$i=$B64"
+            echo "LEN$i=${#B64}"
           done
-          echo "===== COPY EVERYTHING BELOW ====="
-          base64 -w0 keys.json

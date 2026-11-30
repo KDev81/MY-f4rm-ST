@@ -47,10 +47,16 @@ jobs:
         run: |
           curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cf
           chmod +x /tmp/cf
-          /tmp/cf tunnel --url http://localhost:4449 --no-autoupdate > /tmp/cf.log 2>&1 &
-          sleep 30
+          /tmp/cf tunnel --url http://localhost:4449 --no-autoupdate --protocol http2 > /tmp/cf.log 2>&1 &
+          URL=""
+          for i in $(seq 1 45); do
+            URL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/cf.log | head -1)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
           echo "================ NODE ${{ matrix.node }} ================"
-          grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/cf.log | head -1
+          if [ -z "$URL" ]; then echo "NO TUNNEL URL"; cat /tmp/cf.log; exit 1; fi
+          echo "URL=$URL"
 
       - name: hold
         run: sleep 20000

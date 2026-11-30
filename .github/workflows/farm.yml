@@ -9,19 +9,24 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 20
-      matrix: {node: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]}
+      matrix: {node: [1]}
     steps:
+      - name: verify archive
+        env: {K: "${{ secrets[format('MYST_KEY_{0}', matrix.node)] }}"}
+        run: echo "$K" | base64 -d | sudo tar tzf -
+
       - name: rehydrate identity
         env: {K: "${{ secrets[format('MYST_KEY_{0}', matrix.node)] }}"}
         run: |
-          mkdir -p /tmp/m
-          echo "$K" | base64 -d | sudo tar xz -C /tmp/m --no-same-owner
-          sudo chmod -R a+rX /tmp/m
+          mkdir -p /tmp/r/data /tmp/r/cfg
+          echo "$K" | base64 -d | sudo tar xz -C /tmp/r --no-same-owner
+          sudo chmod -R a+rwX /tmp/r
 
       - name: run node
         run: |
           docker run -d --privileged --name myst \
-            -v /tmp/m:/var/lib/mysterium-node \
+            -v /tmp/r/data:/var/lib/mysterium-node \
+            -v /tmp/r/cfg:/root/.config/mysterium-node \
             -p 4449:4449 \
             -e AGREED_TERMS_AND_CONDITIONS=true \
             mysteriumnetwork/myst:latest daemon

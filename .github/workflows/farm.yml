@@ -47,43 +47,21 @@ jobs:
         run: |
           set +e
           URL=""
-          curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cf
-          chmod +x /tmp/cf
-          for attempt in 1 2 3; do
-            pkill -f cloudflared; sleep 2
-            /tmp/cf tunnel --url http://localhost:4449 --no-autoupdate --protocol http2 > /tmp/cf.log 2>&1 &
-            for i in $(seq 1 20); do
-              URL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /tmp/cf.log | head -1)
-              [ -n "$URL" ] && break
-              sleep 2
-            done
-            [ -n "$URL" ] && break
-            echo "cloudflared attempt $attempt failed"
-            sleep 20
-          done
-
-          if [ -z "$URL" ]; then
-            ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 \
-              -R 80:localhost:4449 nokey@localhost.run > /tmp/lhr.log 2>&1 &
-            for i in $(seq 1 25); do
-              URL=$(grep -o 'https://[a-z0-9-]*\.lhr\.life' /tmp/lhr.log | head -1)
-              [ -n "$URL" ] && break
-              sleep 2
-            done
-          fi
-
-          if [ -z "$URL" ]; then
-            curl -sL https://github.com/ekzhang/bore/releases/download/v0.5.3/bore-v0.5.3-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
+          curl -sL https://github.com/ekzhang/bore/releases/download/v0.5.3/bore-v0.5.3-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
+          for attempt in 1 2 3 4 5; do
+            pkill -f bore; sleep 2
             /tmp/bore local 4449 --to bore.pub > /tmp/bore.log 2>&1 &
             for i in $(seq 1 20); do
-              P=$(grep -o 'bore.pub:[0-9]*' /tmp/bore.log | head -1)
+              P=$(grep -o 'bore\.pub:[0-9]*' /tmp/bore.log | head -1)
               [ -n "$P" ] && URL="http://$P" && break
               sleep 2
             done
-          fi
-
+            [ -n "$URL" ] && break
+            echo "bore attempt $attempt failed"
+            sleep 10
+          done
           echo "================ NODE ${{ matrix.node }} ================"
-          if [ -z "$URL" ]; then echo "NO TUNNEL"; cat /tmp/cf.log /tmp/lhr.log /tmp/bore.log 2>/dev/null; exit 1; fi
+          if [ -z "$URL" ]; then echo "NO TUNNEL"; cat /tmp/bore.log; exit 1; fi
           echo "URL=$URL"
 
       - name: hold

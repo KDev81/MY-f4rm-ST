@@ -38,30 +38,25 @@ jobs:
           docker exec myst myst cli --agreed-terms-and-conditions service start "$ID" data_transfer || true
           docker exec myst myst cli --agreed-terms-and-conditions service start "$ID" scraping || true
 
-      - name: claim
-        env: {W: "${{ secrets.MYST_WALLET }}"}
-        run: |
-          ID=$(docker exec myst myst cli --agreed-terms-and-conditions identities list | grep -o '0x[a-f0-9]\{40\}' | head -1)
-          docker exec myst myst cli --agreed-terms-and-conditions identities beneficiary-set "$ID" "$W" || true
-          for t in 1 2 3; do
-            docker exec myst myst cli --agreed-terms-and-conditions identities register "$ID" "$W" && break
-            echo "register attempt $t failed"; sleep 20
-          done
-          echo "--- status ---"
-          docker exec myst myst cli --agreed-terms-and-conditions identities beneficiary-status "$ID" || true
-          docker exec myst myst cli --agreed-terms-and-conditions identities get "$ID" || true
-
       - name: expose ui
-        continue-on-error: true
         run: |
           set +e
+          URL=""
           curl -sL https://github.com/ekzhang/bore/releases/download/v0.5.3/bore-v0.5.3-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
-          /tmp/bore local 4449 --to bore.pub > /tmp/bore.log 2>&1 &
-          for i in $(seq 1 25); do
-            P=$(grep -o 'bore\.pub:[0-9]*' /tmp/bore.log | head -1)
-            [ -n "$P" ] && echo "URL=http://$P" && break
-            sleep 2
+          for attempt in 1 2 3 4 5 6; do
+            pkill -f bore; sleep 2
+            /tmp/bore local 4449 --to bore.pub > /tmp/bore.log 2>&1 &
+            for i in $(seq 1 20); do
+              P=$(grep -o 'bore\.pub:[0-9]*' /tmp/bore.log | head -1)
+              [ -n "$P" ] && URL="http://$P" && break
+              sleep 2
+            done
+            [ -n "$URL" ] && break
+            sleep 10
           done
+          echo "================ NODE ${{ matrix.node }} ================"
+          if [ -z "$URL" ]; then echo "NO TUNNEL"; cat /tmp/bore.log; exit 1; fi
+          echo "URL=$URL"
 
       - name: hold
         run: sleep 1200

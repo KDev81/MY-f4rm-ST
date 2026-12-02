@@ -1,70 +1,93 @@
 name: farm
+
 on:
-  schedule: [{cron: "5 */6 * * *"}]
   workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"
+
+concurrency:
+  group: myst-farm
+  cancel-in-progress: false
+
 jobs:
   node:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 3
-      matrix: {node: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]}
+      max-parallel: 4
+      matrix:
+        node: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
+
     steps:
-      - name: rehydrate identity
-        env: {K: "${{ secrets[format('MYST_KEY_{0}', matrix.node)] }}"}
+      - name: Rehydrate identity
+        env:
+          BLOB: ${{ secrets[format('MYST_KEY_{0}', matrix.node)] }}
         run: |
-          mkdir -p /tmp/r/data /tmp/r/cfg
-          echo "$K" | base64 -d | sudo tar xz -C /tmp/r --no-same-owner
-          sudo chmod -R a+rwX /tmp/r
+          mkdir -p data
+          echo "$BLOB" | base64 -d > node.tgz
+          sudo tar -xzf node.tgz -C data
+          sudo chmod -R 777 data
+          ls -la data
 
-      - name: run node
+      - name: Start node
         run: |
-          docker run -d --privileged --name myst \
-            -v /tmp/r/data:/var/lib/mysterium-node \
-            -v /tmp/r/cfg:/root/.config/mysterium-node \
+          docker pull mysteriumnetwork/myst:latest
+          docker run -d --name myst --cap-add NET_ADMIN \
+            -v "$PWD/data:/var/lib/mysterium-node" \
             -p 4449:4449 \
-            -e AGREED_TERMS_AND_CONDITIONS=true \
-            mysteriumnetwork/myst:latest daemon
+            mysteriumnetwork/myst:latest daemon --agreed-terms-and-conditions
 
-      - name: unlock and serve
+      - name: Wait for API
         run: |
-          sleep 40
-          ID=$(docker exec myst myst cli --agreed-terms-and-conditions identities list | grep -o '0x[a-f0-9]\{40\}' | head -1)
-          if [ -z "$ID" ]; then echo "NO IDENTITY LOADED"; exit 1; fi
-          echo "NODE=${{ matrix.node }}"
-          echo "IDENTITY=$ID"
-          docker exec myst myst cli --agreed-terms-and-conditions identities unlock "$ID" --passphrase=""
-          docker exec myst myst cli --agreed-terms-and-conditions service start "$ID" data_transfer || true
-          docker exec myst myst cli --agreed-terms-and-conditions service start "$ID" scraping || true
-
-      - name: expose ui
-        run: |
-          set +e
-          URL=""
-          curl -sL https://github.com/ekzhang/bore/releases/download/v0.5.3/bore-v0.5.3-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
-          for attempt in $(seq 1 10); do
-            pkill -f bore; sleep 3
-            /tmp/bore local 4449 --to bore.pub > /tmp/bore.log 2>&1 &
-            P=""
-            for i in $(seq 1 15); do
-              P=$(grep -o 'bore\.pub:[0-9]*' /tmp/bore.log | head -1)
-              [ -n "$P" ] && break
-              sleep 2
-            done
-            if [ -n "$P" ]; then
-              for i in $(seq 1 12); do
-                CODE=$(curl -s -o /dev/null -m 8 -w '%{http_code}' "http://$P")
-                [ "$CODE" = "200" ] && URL="http://$P" && break
-                sleep 3
-              done
-            fi
-            [ -n "$URL" ] && break
-            echo "attempt $attempt: port $P not serving, retrying"
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4449/healthcheck || true)
+            [ "$code" = "200" ] && echo "api up" && exit 0
+            sleep 2
           done
-          echo "================ NODE ${{ matrix.node }} ================"
-          if [ -z "$URL" ]; then echo "NO TUNNEL"; cat /tmp/bore.log; exit 1; fi
-          echo "URL=$URL"
+          echo "api never came up"; docker logs myst | tail -50; exit 1
 
-      - name: hold
-        run: sleep 1200
+      - name: Claim via MMN
+        env:
+          MMN_API_KEY: ${{ secrets.MMN_API_KEY }}
+        run: |
+          set -x
+          ID=$(docker exec myst myst cli --agreed-terms-and-conditions identities list \
+               | grep -oE '0x[0-9a-fA-F]{40}' | head -1)
+          echo "identity=$ID"
+          [ -z "$ID" ] && { echo "no identity"; exit 1; }
+
+          timeout 150 docker exec myst myst cli --agreed-terms-and-conditions \
+            identities register "$ID" || echo "register incomplete (transactor) - continuing"
+
+          docker exec myst myst cli --agreed-terms-and-conditions \
+            identities unlock "$ID" || true
+
+          docker exec myst myst cli --agreed-terms-and-conditions \
+            mmn "$MMN_API_KEY"
+
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' \
+              -H "Authorization: Bearer $MMN_API_KEY" \
+              "https://my.mystnodes.com/api/v2/node/$ID" || true)
+            if [ "$code" = "200" ]; then
+              echo "::notice title=Node ${{ matrix.node }}::CLAIMED $ID"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::warning title=Node ${{ matrix.node }}::mmn ran, dashboard not confirming yet for $ID"
+
+      - name: Expose UI (optional, cosmetic)
+        run: |
+          curl -fsSL https://github.com/ekzhang/bore/releases/download/v0.5.3/bore-v0.5.3-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz -C /usr/local/bin
+          PORT=$(( 10240 + ${{ matrix.node }} * 3 ))
+          nohup bore local 4449 --to bore.pub --port $PORT > bore.log 2>&1 &
+          sleep 20
+          echo "::notice title=Node ${{ matrix.node }} UI::bore.pub:$PORT"
+
+      - name: Hold
+        run: |
+          docker ps
+          sleep 18000

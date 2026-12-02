@@ -8,7 +8,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 3
       matrix: {node: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]}
     steps:
       - name: rehydrate identity
@@ -43,16 +43,24 @@ jobs:
           set +e
           URL=""
           curl -sL https://github.com/ekzhang/bore/releases/download/v0.5.3/bore-v0.5.3-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
-          for attempt in 1 2 3 4 5 6; do
-            pkill -f bore; sleep 2
+          for attempt in $(seq 1 10); do
+            pkill -f bore; sleep 3
             /tmp/bore local 4449 --to bore.pub > /tmp/bore.log 2>&1 &
-            for i in $(seq 1 20); do
+            P=""
+            for i in $(seq 1 15); do
               P=$(grep -o 'bore\.pub:[0-9]*' /tmp/bore.log | head -1)
-              [ -n "$P" ] && URL="http://$P" && break
+              [ -n "$P" ] && break
               sleep 2
             done
+            if [ -n "$P" ]; then
+              for i in $(seq 1 12); do
+                CODE=$(curl -s -o /dev/null -m 8 -w '%{http_code}' "http://$P")
+                [ "$CODE" = "200" ] && URL="http://$P" && break
+                sleep 3
+              done
+            fi
             [ -n "$URL" ] && break
-            sleep 10
+            echo "attempt $attempt: port $P not serving, retrying"
           done
           echo "================ NODE ${{ matrix.node }} ================"
           if [ -z "$URL" ]; then echo "NO TUNNEL"; cat /tmp/bore.log; exit 1; fi

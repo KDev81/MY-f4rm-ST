@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 20
       matrix:
         node: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
 
@@ -34,37 +34,39 @@ jobs:
         run: |
           docker pull mysteriumnetwork/myst:latest
           docker run -d --name myst --cap-add NET_ADMIN \
+            -e AGREED_TERMS_AND_CONDITIONS=true \
             -v "$PWD/data:/var/lib/mysterium-node" \
             -p 4449:4449 \
-            mysteriumnetwork/myst:latest daemon --agreed-terms-and-conditions
+            mysteriumnetwork/myst:latest daemon
+          sleep 5
+          docker ps -a
 
       - name: Wait for API
         run: |
-          for i in $(seq 1 60); do
+          for i in $(seq 1 90); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4449/healthcheck || true)
             [ "$code" = "200" ] && echo "api up" && exit 0
             sleep 2
           done
-          echo "api never came up"; docker logs myst | tail -50; exit 1
+          echo "::error title=Node ${{ matrix.node }}::api never came up"
+          docker logs myst | tail -60
+          exit 1
 
       - name: Claim via MMN
         env:
           MMN_API_KEY: ${{ secrets.MMN_API_KEY }}
         run: |
-          set -x
           ID=$(docker exec myst myst cli --agreed-terms-and-conditions identities list \
                | grep -oE '0x[0-9a-fA-F]{40}' | head -1)
           echo "identity=$ID"
-          [ -z "$ID" ] && { echo "no identity"; exit 1; }
+          [ -z "$ID" ] && { echo "::error title=Node ${{ matrix.node }}::no identity"; docker logs myst | tail -40; exit 1; }
 
           timeout 150 docker exec myst myst cli --agreed-terms-and-conditions \
-            identities register "$ID" || echo "register incomplete (transactor) - continuing"
+            identities register "$ID" || echo "register pending (transactor)"
 
-          docker exec myst myst cli --agreed-terms-and-conditions \
-            identities unlock "$ID" || true
+          docker exec myst myst cli --agreed-terms-and-conditions identities unlock "$ID" || true
 
-          docker exec myst myst cli --agreed-terms-and-conditions \
-            mmn "$MMN_API_KEY"
+          docker exec myst myst cli --agreed-terms-and-conditions mmn "$MMN_API_KEY"
 
           for i in $(seq 1 30); do
             code=$(curl -s -o /dev/null -w '%{http_code}' \
@@ -76,18 +78,19 @@ jobs:
             fi
             sleep 6
           done
-          echo "::warning title=Node ${{ matrix.node }}::mmn ran, dashboard not confirming yet for $ID"
+          echo "::warning title=Node ${{ matrix.node }}::claimed-or-pending $ID (dashboard not confirming)"
 
-      - name: Expose UI (optional, cosmetic)
+      - name: Expose UI
+        continue-on-error: true
         run: |
           curl -fsSL https://github.com/ekzhang/bore/releases/download/v0.5.3/bore-v0.5.3-x86_64-unknown-linux-musl.tar.gz \
             | tar -xz -C /usr/local/bin
-          PORT=$(( 10240 + ${{ matrix.node }} * 3 ))
+          PORT=$(( 10000 + ${{ matrix.node }} * 97 ))
           nohup bore local 4449 --to bore.pub --port $PORT > bore.log 2>&1 &
-          sleep 20
-          echo "::notice title=Node ${{ matrix.node }} UI::bore.pub:$PORT"
+          sleep 15
+          echo "::notice title=Node ${{ matrix.node }} UI::http://bore.pub:$PORT"
 
       - name: Hold
         run: |
           docker ps
-          sleep 18000
+          sleep 19200
